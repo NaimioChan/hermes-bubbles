@@ -3949,6 +3949,8 @@ ${refs.join("\n")}`.trim() : trimmed;
   var LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
   var QUOTE_RE = /^ {0,3}>[ \t]?(.*)$/;
   var TABLE_SEP_RE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+  var MEDIA_LINE_RE = /^MEDIA:[ \t]*(.+)$/i;
+  var MEDIA_SUFFIX_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
   function indentOf(line) {
     let n = 0;
     while (line[n] === " ") n += 1;
@@ -3959,6 +3961,15 @@ ${refs.join("\n")}`.trim() : trimmed;
     if (!m) return null;
     const marker = m[1];
     return { char: marker[0], length: marker.length, info: (m[2] ?? "").trim() };
+  }
+  function mediaPathOf(line) {
+    const match = MEDIA_LINE_RE.exec(line.trim());
+    if (!match) return null;
+    const path = (match[1] ?? "").trim();
+    if (!path) return null;
+    if (!MEDIA_SUFFIX_RE.test(path)) return null;
+    if (!/^[A-Za-z]:[\\/]/.test(path) && !path.startsWith("/")) return null;
+    return path;
   }
   function parseBlocks(lines) {
     const blocks = [];
@@ -4000,6 +4011,12 @@ ${refs.join("\n")}`.trim() : trimmed;
       }
       if (HR_RE.test(line)) {
         blocks.push({ type: "hr" });
+        i += 1;
+        continue;
+      }
+      const mediaPath = mediaPathOf(line);
+      if (mediaPath) {
+        blocks.push({ type: "media", path: mediaPath });
         i += 1;
         continue;
       }
@@ -4550,6 +4567,26 @@ ${refs.join("\n")}`.trim() : trimmed;
       )
     );
   }
+  function MediaImage({ ctx, path }) {
+    const { React } = ctx;
+    const { useEffect, useState } = ctx.hooks;
+    const [src, setSrc] = useState(null);
+    useEffect(() => {
+      let live = true;
+      ctx.sdk.fetchJSON(`/api/media?path=${encodeURIComponent(path)}`).then((reply) => {
+        if (live && reply?.data_url) setSrc(reply.data_url);
+      }).catch(() => {
+      });
+      return () => {
+        live = false;
+      };
+    }, [ctx.sdk, path]);
+    return React.createElement(
+      "div",
+      { "data-hb": "media-image" },
+      src ? React.createElement("img", { className: "hb-md-image", src, alt: path, loading: "lazy" }) : React.createElement("span", { className: "hb-muted" }, path)
+    );
+  }
   function renderBlocks(ctx, blocks, keyPrefix = "b", caret = false) {
     const { React } = ctx;
     const nodes = blocks.map((block, index) => {
@@ -4679,6 +4716,8 @@ ${refs.join("\n")}`.trim() : trimmed;
               )
             )
           );
+        case "media":
+          return React.createElement(MediaImage, { key, ctx, path: block.path });
       }
     });
     if (caret) {

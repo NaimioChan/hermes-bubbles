@@ -220,6 +220,46 @@ function CodeBlock({
   );
 }
 
+/**
+ * A `MEDIA:` line turned into an image.
+ *
+ * The path is a host filesystem location, not a URL the browser can load, and
+ * `/api/media` sits behind the session-token gate — a bare `<img src>` gets a
+ * 401. The data URL is therefore fetched through `SDK.fetchJSON` (which carries
+ * the credential), exactly like the reopened-transcript thumbnail in
+ * `Attachments.ts`. The muted path stays as the fallback while the bytes are in
+ * flight and when the route refuses (a media root cleaned out from under the
+ * row), so a failed fetch never leaves a broken-image box.
+ */
+function MediaImage({ ctx, path }: { ctx: Ctx; path: string }) {
+  const { React } = ctx;
+  const { useEffect, useState } = ctx.hooks;
+  const [src, setSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    ctx.sdk
+      .fetchJSON<{ data_url?: string }>(`/api/media?path=${encodeURIComponent(path)}`)
+      .then((reply) => {
+        if (live && reply?.data_url) setSrc(reply.data_url);
+      })
+      .catch(() => {
+        // Keep the muted path; a failed media read is not an error banner.
+      });
+    return () => {
+      live = false;
+    };
+  }, [ctx.sdk, path]);
+
+  return React.createElement(
+    "div",
+    { "data-hb": "media-image" },
+    src
+      ? React.createElement("img", { className: "hb-md-image", src, alt: path, loading: "lazy" })
+      : React.createElement("span", { className: "hb-muted" }, path),
+  );
+}
+
 function renderBlocks(ctx: Ctx, blocks: MdBlock[], keyPrefix = "b", caret = false): ReactNS.ReactNode[] {
   const { React } = ctx;
 
@@ -358,6 +398,9 @@ function renderBlocks(ctx: Ctx, blocks: MdBlock[], keyPrefix = "b", caret = fals
             ),
           ),
         );
+
+      case "media":
+        return React.createElement(MediaImage, { key, ctx, path: block.path });
     }
   });
 

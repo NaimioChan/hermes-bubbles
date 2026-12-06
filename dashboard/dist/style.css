@@ -537,6 +537,40 @@
   box-shadow: inset 0 0 0 1px var(--color-border);
 }
 
+/* The block the image (or its path fallback) sits in. A `MEDIA:` line that is
+ * still loading, refused, or over the per-reply quota renders as text, and it
+ * must keep the same rhythm as a paragraph instead of sitting flush against its
+ * neighbours. */
+.hb-md-media {
+  margin: 0.5em 0;
+}
+
+/* The wrapper owns the spacing. Without this the image's own margin collapses
+ * through it and defeats `.hb-md > :first-child { margin-top: 0 }`, so a reply
+ * that opens with an image would start with a stray gap. */
+.hb-md-media > .hb-md-image {
+  margin: 0;
+}
+
+/* "Show the rest" under a reply that hit the per-message image quota. A text
+ * button, not a glyph: the label is localized, and the icon set has no expand
+ * affordance that reads the same in both languages. */
+.hb-md-media-more {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--color-primary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.hb-md-media-more:hover {
+  opacity: 0.8;
+}
+
 .hb-muted {
   color: var(--color-muted-foreground);
 }

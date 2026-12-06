@@ -348,6 +348,8 @@ var HermesBubbles = (() => {
     sessionRunning: "Running",
     jumpToMessage: "Jump to an earlier message",
     copyCode: "Copy code",
+    moreImages: (n) => `Show ${n} more image${n === 1 ? "" : "s"}`,
+    hideImages: "Hide images",
     edit: "Edit",
     rename: "Rename",
     delete: "Delete",
@@ -559,6 +561,8 @@ var HermesBubbles = (() => {
     sessionRunning: "\u6B63\u5728\u8FD0\u884C",
     jumpToMessage: "\u8DF3\u5230\u4E4B\u524D\u7684\u6D88\u606F",
     copyCode: "\u590D\u5236\u4EE3\u7801",
+    moreImages: (n) => `\u663E\u793A\u5176\u4F59 ${n} \u5F20\u56FE\u7247`,
+    hideImages: "\u6536\u8D77\u56FE\u7247",
     edit: "\u7F16\u8F91",
     rename: "\u91CD\u547D\u540D",
     delete: "\u5220\u9664",
@@ -4416,6 +4420,125 @@ ${refs.join("\n")}`.trim() : trimmed;
     return nodes;
   }
 
+  // src/core/media.ts
+  var MEDIA_AUTO_LIMIT = 5;
+  var MEDIA_MAX_BYTES = 8 * 1024 * 1024;
+  var MEDIA_CACHE_LIMIT = 24;
+  var MEDIA_CACHE_BYTES = 32 * 1024 * 1024;
+  function createMediaBudget(limit = MEDIA_AUTO_LIMIT) {
+    let used = 0;
+    const admitted = /* @__PURE__ */ new Set();
+    return {
+      take(path) {
+        if (admitted.has(path)) return true;
+        if (used >= limit) return false;
+        admitted.add(path);
+        used += 1;
+        return true;
+      },
+      get used() {
+        return used;
+      }
+    };
+  }
+  function readDataUrl(reply) {
+    if (!reply || typeof reply !== "object") return null;
+    const value = reply.data_url;
+    if (typeof value !== "string" || !value.startsWith("data:image/")) return null;
+    return value;
+  }
+  function dataUrlBytes(value) {
+    if (typeof value !== "string" || !value.startsWith("data:")) return 0;
+    const comma = value.indexOf(",");
+    if (comma < 0) return 0;
+    const meta = value.slice(5, comma);
+    if (!meta.includes(";base64")) return 0;
+    const payload = value.slice(comma + 1).replace(/\s+/g, "");
+    if (!payload) return 0;
+    const padding = payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0;
+    return Math.max(0, Math.floor(payload.length * 3 / 4) - padding);
+  }
+  function fileNameOf(path) {
+    const parts = path.split(/[\\/]/);
+    const last = parts[parts.length - 1] ?? "";
+    return last || path;
+  }
+  function createMediaStore(fetchImpl, options = {}) {
+    const maxCacheBytes = options.maxCacheBytes ?? MEDIA_CACHE_BYTES;
+    const cache = /* @__PURE__ */ new Map();
+    let cachedBytes = 0;
+    const settled = /* @__PURE__ */ new Set();
+    const inflight = /* @__PURE__ */ new Map();
+    const remember = (path, dataUrl) => {
+      const bytes = dataUrlBytes(dataUrl);
+      cache.set(path, { dataUrl, bytes });
+      cachedBytes += bytes;
+      while (cache.size > 1 && (cache.size > MEDIA_CACHE_LIMIT || cachedBytes > maxCacheBytes)) {
+        const oldest = cache.keys().next().value;
+        if (oldest === void 0) break;
+        const evicted = cache.get(oldest);
+        cache.delete(oldest);
+        cachedBytes -= evicted?.bytes ?? 0;
+      }
+    };
+    const recall = (path) => {
+      const hit = cache.get(path);
+      if (!hit) return null;
+      cache.delete(path);
+      cache.set(path, hit);
+      return hit.dataUrl;
+    };
+    const load = (path) => {
+      const cached = recall(path);
+      if (cached !== null) return { promise: Promise.resolve(cached), release() {
+      } };
+      if (settled.has(path)) return { promise: Promise.resolve(null), release() {
+      } };
+      let entry = inflight.get(path);
+      if (!entry) {
+        const controller = new AbortController();
+        const created = {
+          promise: Promise.resolve(null),
+          controller,
+          refs: 0
+        };
+        created.promise = fetchImpl(path, controller.signal).then(
+          (reply) => {
+            const dataUrl = readDataUrl(reply);
+            if (!dataUrl) {
+              return null;
+            }
+            if (dataUrlBytes(dataUrl) > MEDIA_MAX_BYTES) {
+              settled.add(path);
+              return null;
+            }
+            remember(path, dataUrl);
+            return dataUrl;
+          },
+          () => {
+            return null;
+          }
+        ).finally(() => {
+          if (inflight.get(path) === created) inflight.delete(path);
+        });
+        inflight.set(path, created);
+        entry = created;
+      }
+      const current = entry;
+      current.refs += 1;
+      return {
+        promise: current.promise,
+        release() {
+          current.refs -= 1;
+          if (current.refs > 0) return;
+          current.controller.abort();
+          if (inflight.get(path) === current) inflight.delete(path);
+        }
+      };
+    };
+    return { load };
+  }
+
   // src/ui/Markdown.ts
   var CODE_MAX_HEIGHT = "20rem";
   var HEADING_SIZE = {
@@ -4426,6 +4549,17 @@ ${refs.join("\n")}`.trim() : trimmed;
     5: "0.9em",
     6: "0.9em"
   };
+  var mediaStores = /* @__PURE__ */ new WeakMap();
+  function mediaStoreFor(sdk) {
+    let store = mediaStores.get(sdk);
+    if (!store) {
+      store = createMediaStore(
+        (path, signal) => sdk.fetchJSON(`/api/media?path=${encodeURIComponent(path)}`, { signal })
+      );
+      mediaStores.set(sdk, store);
+    }
+    return store;
+  }
   function renderInline(ctx, nodes, keyPrefix) {
     const { React } = ctx;
     return nodes.map((node, index) => {
@@ -4569,22 +4703,77 @@ ${refs.join("\n")}`.trim() : trimmed;
   }
   function MediaImage({ ctx, path }) {
     const { React } = ctx;
-    const { useEffect, useState } = ctx.hooks;
+    const { useEffect, useRef, useState } = ctx.hooks;
     const [src, setSrc] = useState(null);
+    const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+    const hostRef = useRef(null);
     useEffect(() => {
+      if (near) return;
+      const node = hostRef.current;
+      if (!node) {
+        setNear(true);
+        return;
+      }
+      const observer = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setNear(true);
+            observer.disconnect();
+          }
+        },
+        // Start a little early so the image is decoded before it is scrolled to.
+        { rootMargin: "200px 0px" }
+      );
+      observer.observe(node);
+      return () => observer.disconnect();
+    }, [near]);
+    useEffect(() => {
+      if (!near) return;
       let live = true;
-      ctx.sdk.fetchJSON(`/api/media?path=${encodeURIComponent(path)}`).then((reply) => {
-        if (live && reply?.data_url) setSrc(reply.data_url);
-      }).catch(() => {
+      const ticket = mediaStoreFor(ctx.sdk).load(path);
+      void ticket.promise.then((dataUrl) => {
+        if (live && dataUrl) setSrc(dataUrl);
       });
       return () => {
         live = false;
+        ticket.release();
       };
-    }, [ctx.sdk, path]);
+    }, [ctx.sdk, path, near]);
     return React.createElement(
       "div",
-      { "data-hb": "media-image" },
-      src ? React.createElement("img", { className: "hb-md-image", src, alt: path, loading: "lazy" }) : React.createElement("span", { className: "hb-muted" }, path)
+      { ref: hostRef, className: "hb-md-media", "data-hb": "media-image" },
+      src ? React.createElement("img", {
+        className: "hb-md-image",
+        src,
+        // The filename, not the full absolute path: `alt` is read aloud.
+        alt: fileNameOf(path),
+        title: path,
+        loading: "lazy",
+        decoding: "async"
+      }) : React.createElement("span", { className: "hb-muted" }, path)
+    );
+  }
+  function DeferredMedia({ ctx, paths }) {
+    const { React } = ctx;
+    const { useState } = ctx.hooks;
+    const [open, setOpen] = useState(false);
+    const label = open ? ctx.hideImagesLabel : ctx.moreImagesLabel(paths.length);
+    return React.createElement(
+      "div",
+      { className: "hb-md-media" },
+      React.createElement(
+        "button",
+        {
+          type: "button",
+          className: "hb-md-media-more",
+          "data-hb": "media-more",
+          "data-open": open ? "true" : "false",
+          "aria-expanded": open ? "true" : "false",
+          onClick: () => setOpen(!open)
+        },
+        label
+      ),
+      open ? paths.map((path, index) => React.createElement(MediaImage, { key: `deferred-${index}`, ctx, path })) : null
     );
   }
   function renderBlocks(ctx, blocks, keyPrefix = "b", caret = false) {
@@ -4717,18 +4906,13 @@ ${refs.join("\n")}`.trim() : trimmed;
             )
           );
         case "media":
+          if (!ctx.mediaBudget.take(block.path)) {
+            ctx.deferred.push(block.path);
+            return null;
+          }
           return React.createElement(MediaImage, { key, ctx, path: block.path });
       }
     });
-    if (caret) {
-      const last = blocks[blocks.length - 1];
-      const inlineCapable = last && (last.type === "paragraph" || last.type === "heading");
-      if (!inlineCapable) {
-        nodes.push(
-          React.createElement("div", { key: `${keyPrefix}-tail-caret` }, caretNode(ctx, `${keyPrefix}-tail-caret-s`))
-        );
-      }
-    }
     return nodes;
   }
   function Markdown({
@@ -4746,6 +4930,10 @@ ${refs.join("\n")}`.trim() : trimmed;
       sdk,
       React,
       hooks: sdk.hooks,
+      mediaBudget: createMediaBudget(),
+      deferred: [],
+      moreImagesLabel: t.moreImages,
+      hideImagesLabel: t.hideImages,
       fallbackCopy,
       copyCodeLabel: t.copyCode,
       copiedLabel: t.copied,
@@ -4756,7 +4944,22 @@ ${refs.join("\n")}`.trim() : trimmed;
         }
       }
     };
-    return React.createElement("div", { className: "hb-md" }, renderBlocks(ctx, blocks, "b", caret));
+    const children = renderBlocks(ctx, blocks, "b", caret);
+    if (ctx.deferred.length) {
+      children.push(
+        React.createElement(DeferredMedia, { key: "b-deferred", ctx, paths: ctx.deferred })
+      );
+    }
+    if (caret) {
+      const last = blocks[blocks.length - 1];
+      const inlineCapable = last && (last.type === "paragraph" || last.type === "heading");
+      if (!inlineCapable) {
+        children.push(
+          React.createElement("div", { key: "b-tail-caret" }, caretNode(ctx, "b-tail-caret-s"))
+        );
+      }
+    }
+    return React.createElement("div", { className: "hb-md" }, children);
   }
 
   // src/ui/Attachments.ts

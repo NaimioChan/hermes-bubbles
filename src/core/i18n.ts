@@ -230,6 +230,9 @@ export interface Messages {
   sessionRunning: string;
   jumpToMessage: string;
   copyCode: string;
+  /** A reply that hit the per-message image quota: show the collapsed tail. */
+  moreImages: (n: number) => string;
+  hideImages: string;
   edit: string;
   rename: string;
   delete: string;
@@ -451,6 +454,8 @@ const EN: Messages = {
   sessionRunning: "Running",
   jumpToMessage: "Jump to an earlier message",
   copyCode: "Copy code",
+  moreImages: (n) => `Show ${n} more image${n === 1 ? "" : "s"}`,
+  hideImages: "Hide images",
   edit: "Edit",
   rename: "Rename",
   delete: "Delete",
@@ -667,6 +672,8 @@ const ZH: Messages = {
   sessionRunning: "正在运行",
   jumpToMessage: "跳到之前的消息",
   copyCode: "复制代码",
+  moreImages: (n) => `显示其余 ${n} 张图片`,
+  hideImages: "收起图片",
   edit: "编辑",
   rename: "重命名",
   delete: "删除",

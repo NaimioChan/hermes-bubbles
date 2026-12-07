@@ -338,6 +338,12 @@ describe("markdown: MEDIA lines", () => {
     const blocks = parseMarkdown("MEDIA:C:\\Users\\dev\\my files\\a.png");
     expect(block(blocks, "media").path).toBe("C:\\Users\\dev\\my files\\a.png");
   });
+
+  it("starts a media block when the tag immediately follows prose", () => {
+    const blocks = parseMarkdown("Screenshot (new page):\nMEDIA:C:\\Users\\dev\\shots\\page.png");
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "media"]);
+    expect(block(blocks, "media").path).toBe("C:\\Users\\dev\\shots\\page.png");
+  });
 });
 
 describe("markdown: real transcript shapes", () => {

@@ -167,8 +167,8 @@ function matchFence(line: string): { char: string; length: number; info: string 
  * The agent writes `MEDIA:<absolute path>` on its own line when it produced an
  * image (a generated PNG, a screenshot) and wants it shown inline. Only a line
  * whose path is absolute AND ends in an image suffix qualifies — a prose line
- * that happens to mention "media:" stays prose, and a path the `/api/media`
- * route would refuse never becomes a request.
+ * that happens to mention "media:" stays prose. The authenticated filesystem
+ * reader applies its own sensitive-path policy before returning any bytes.
  */
 function mediaPathOf(line: string): string | null {
   const match = MEDIA_LINE_RE.exec(line.trim());
@@ -285,6 +285,7 @@ function parseBlocks(lines: string[]): MdBlock[] {
           HR_RE.test(current) ||
           LIST_RE.test(current) ||
           QUOTE_RE.test(current) ||
+          mediaPathOf(current) ||
           isTableStart(lines, i))
       ) {
         break;

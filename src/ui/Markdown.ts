@@ -67,7 +67,7 @@ function mediaStoreFor(sdk: HermesPluginSdk): MediaStore {
   let store = mediaStores.get(sdk);
   if (!store) {
     store = createMediaStore((path, signal) =>
-      sdk.fetchJSON<{ data_url?: string }>(`/api/media?path=${encodeURIComponent(path)}`, { signal }),
+      sdk.fetchJSON<{ dataUrl?: string }>(`/api/fs/read-data-url?path=${encodeURIComponent(path)}`, { signal }),
     );
     mediaStores.set(sdk, store);
   }
@@ -251,12 +251,13 @@ function CodeBlock({
  * A `MEDIA:` line turned into an image.
  *
  * The path is a host filesystem location, not a URL the browser can load, and
- * `/api/media` sits behind the session-token gate — a bare `<img src>` gets a
- * 401. The data URL is therefore fetched through `SDK.fetchJSON` (which carries
- * the credential), exactly like the reopened-transcript thumbnail in
- * `Attachments.ts`. The muted path stays as the fallback while the bytes are in
- * flight and when the route refuses (a media root cleaned out from under the
- * row), so a failed fetch never leaves a broken-image box.
+ * `/api/fs/read-data-url` sits behind the session-token gate — a bare `<img src>`
+ * gets a 401. The data URL is therefore fetched through `SDK.fetchJSON` (which
+ * carries the credential). Unlike `/api/media`, this route can read images the
+ * agent produced in a workspace or on the desktop; its sensitive-path policy
+ * still rejects protected local files. The muted path stays as the fallback
+ * while the bytes are in flight and when the route refuses, so a failed fetch
+ * never leaves a broken-image box.
  *
  * Nothing is requested until the bubble is near the viewport: a reopened
  * transcript can hold dozens of these, and mounting them all would fire every

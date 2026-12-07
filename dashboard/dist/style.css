@@ -523,8 +523,9 @@
  * bubble width (~600px) it would render ~1300px tall and swallow the whole
  * transcript. Capping the height lets the aspect ratio set the width instead,
  * so a tall capture reads as a thumbnail rather than a wall. `display: block`
- * drops the inline baseline gap; the inset ring keeps a white screenshot from
- * dissolving into the bubble background.
+ * drops the inline baseline gap; the inward outline keeps a white screenshot
+ * from dissolving into the bubble background. Inset shadows do not paint over
+ * replaced elements such as img.
  */
 .hb-md-image {
   display: block;
@@ -534,7 +535,8 @@
   height: auto;
   margin: 0.5em 0;
   border-radius: calc(var(--radius) * 0.6);
-  box-shadow: inset 0 0 0 1px var(--color-border);
+  outline: 1px solid var(--color-border);
+  outline-offset: -1px;
 }
 
 /* The block the image (or its path fallback) sits in. A `MEDIA:` line that is

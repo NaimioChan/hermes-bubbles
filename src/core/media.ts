@@ -12,10 +12,10 @@
  * 2. Requests are deduplicated per path and shared between components. The last
  *    consumer to leave aborts the request, so a reply that scrolls past does not
  *    keep a transfer alive.
- * 3. A decoded image above `MEDIA_MAX_BYTES` is refused. `/api/media` serves up
- *    to 25 MiB and base64 adds a third on top; a handful of those exhausts the
- *    tab. This cannot save the bandwidth already spent (the bytes arrive with
- *    the reply), but it keeps them out of the DOM and the cache.
+ * 3. A decoded image above `MEDIA_MAX_BYTES` is refused. The filesystem reader
+ *    returns base64, which adds a third on top; a handful of large images can
+ *    exhaust the tab. This cannot save the bandwidth already spent (the bytes
+ *    arrive with the reply), but it keeps them out of the DOM and the cache.
  * 4. The cache is bounded by both entry count and total bytes, because a long
  *    transcript would otherwise pin every image it ever showed.
  */
@@ -76,16 +76,16 @@ export function createMediaBudget(limit = MEDIA_AUTO_LIMIT): MediaBudget {
 }
 
 /**
- * The data URL in a `/api/media` reply, or null.
+ * The data URL in an `/api/fs/read-data-url` reply, or null.
  *
  * Only `data:image/…` is accepted: the payload is handed to an `<img src>`, and
  * anything else is either a route change or a reply shape this plugin does not
- * understand. A missing `data_url` is the normal "file is gone" answer, not an
+ * understand. A missing `dataUrl` is the normal "file is gone" answer, not an
  * error.
  */
 export function readDataUrl(reply: unknown): string | null {
   if (!reply || typeof reply !== "object") return null;
-  const value = (reply as { data_url?: unknown }).data_url;
+  const value = (reply as { dataUrl?: unknown }).dataUrl;
   if (typeof value !== "string" || !value.startsWith("data:image/")) return null;
   return value;
 }
@@ -127,7 +127,9 @@ export function createMediaStore(
   /**
    * Paths whose answer is final: the image exists but is too large to hold.
    * A missing file and a transport failure are both retryable — an agent can
-   * write a path after naming it, and a 401 can follow a token rotation.
+   * write a path after naming it, and a 401 can follow a token rotation. This
+   * set intentionally lives for the store's lifetime; the WeakMap owner drops
+   * the whole store when its SDK instance is replaced.
    */
   const settled = new Set<string>();
   const inflight = new Map<string, { promise: Promise<string | null>; controller: AbortController; refs: number }>();

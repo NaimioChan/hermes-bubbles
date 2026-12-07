@@ -4060,7 +4060,7 @@ ${refs.join("\n")}`.trim() : trimmed;
       while (i < lines.length) {
         const current = lines[i];
         if (!current.trim()) break;
-        if (paragraph.length > 0 && (matchFence(current) || HEADING_RE.test(current) || HR_RE.test(current) || LIST_RE.test(current) || QUOTE_RE.test(current) || isTableStart(lines, i))) {
+        if (paragraph.length > 0 && (matchFence(current) || HEADING_RE.test(current) || HR_RE.test(current) || LIST_RE.test(current) || QUOTE_RE.test(current) || mediaPathOf(current) || isTableStart(lines, i))) {
           break;
         }
         paragraph.push(current.trim());
@@ -4443,7 +4443,7 @@ ${refs.join("\n")}`.trim() : trimmed;
   }
   function readDataUrl(reply) {
     if (!reply || typeof reply !== "object") return null;
-    const value = reply.data_url;
+    const value = reply.dataUrl;
     if (typeof value !== "string" || !value.startsWith("data:image/")) return null;
     return value;
   }
@@ -4554,7 +4554,7 @@ ${refs.join("\n")}`.trim() : trimmed;
     let store = mediaStores.get(sdk);
     if (!store) {
       store = createMediaStore(
-        (path, signal) => sdk.fetchJSON(`/api/media?path=${encodeURIComponent(path)}`, { signal })
+        (path, signal) => sdk.fetchJSON(`/api/fs/read-data-url?path=${encodeURIComponent(path)}`, { signal })
       );
       mediaStores.set(sdk, store);
     }

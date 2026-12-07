@@ -48,9 +48,9 @@ describe("core/media: alt text", () => {
 
 describe("core/media: data URL parsing", () => {
   it("accepts an image payload and nothing else", () => {
-    expect(readDataUrl({ data_url: PNG })).toBe(PNG);
-    expect(readDataUrl({ data_url: "data:text/html;base64,PGI+" })).toBeNull();
-    expect(readDataUrl({ data_url: "" })).toBeNull();
+    expect(readDataUrl({ dataUrl: PNG })).toBe(PNG);
+    expect(readDataUrl({ dataUrl: "data:text/html;base64,PGI+" })).toBeNull();
+    expect(readDataUrl({ dataUrl: "" })).toBeNull();
     expect(readDataUrl({})).toBeNull();
     expect(readDataUrl(null)).toBeNull();
     expect(readDataUrl("nope")).toBeNull();
@@ -70,7 +70,7 @@ describe("core/media: store", () => {
     const calls: string[] = [];
     const store = createMediaStore(async (path) => {
       calls.push(path);
-      return { data_url: PNG };
+      return { dataUrl: PNG };
     });
 
     const first = store.load("/tmp/a.png");
@@ -89,7 +89,7 @@ describe("core/media: store", () => {
     const store = createMediaStore(async () => {
       calls += 1;
       if (calls === 1) throw new Error("401 Unauthorized");
-      return { data_url: PNG };
+      return { dataUrl: PNG };
     });
 
     await expect(store.load("/tmp/a.png").promise).resolves.toBeNull();
@@ -103,8 +103,8 @@ describe("core/media: store", () => {
     const store = createMediaStore(async () => {
       calls += 1;
       // Named before it was written: the first look finds nothing.
-      if (calls === 1) return { data_url: "" };
-      return { data_url: PNG };
+      if (calls === 1) return { dataUrl: "" };
+      return { dataUrl: PNG };
     });
 
     await expect(store.load("/tmp/a.png").promise).resolves.toBeNull();
@@ -154,7 +154,7 @@ describe("core/media: store", () => {
           signal.addEventListener("abort", () => reject(new Error("aborted")));
         });
       }
-      return Promise.resolve({ data_url: PNG });
+      return Promise.resolve({ dataUrl: PNG });
     });
 
     const first = store.load("/tmp/a.png");
@@ -173,7 +173,7 @@ describe("core/media: store", () => {
     let calls = 0;
     const store = createMediaStore(async () => {
       calls += 1;
-      return { data_url: oversized };
+      return { dataUrl: oversized };
     });
 
     await expect(store.load("/tmp/big.png").promise).resolves.toBeNull();
@@ -208,7 +208,7 @@ describe("core/media: store", () => {
     const store = createMediaStore(
       async () => {
         calls += 1;
-        return { data_url: PNG };
+        return { dataUrl: PNG };
       },
       { maxCacheBytes: 10 }, // one 8-byte image fits; two do not
     );
@@ -223,7 +223,7 @@ describe("core/media: store", () => {
     let calls = 0;
     const store = createMediaStore(async () => {
       calls += 1;
-      return { data_url: PNG };
+      return { dataUrl: PNG };
     });
 
     for (let i = 0; i < MEDIA_CACHE_LIMIT + 1; i += 1) {

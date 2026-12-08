@@ -85,7 +85,12 @@ Hermes 与 OpenCode 共用。开工先读最近 5 条，收工在「当前占用
 
 ## 当前占用
 
-（空）
+## 2026-12-08 · opencode · PR #9 review：回复中的本地图片改走 filesystem reader
+
+- Review 指出 `/api/media` 只允许 `<HERMES_HOME>/{images,screenshots,cache}`，真实 agent 产物多数在 workspace / Desktop，因而静默 403。回复里的 `MEDIA:` 改走桌面端同款 `GET /api/fs/read-data-url?path=…`，读取驼峰 `{dataUrl}`；附件缩略图仍走 `/api/media`，因为附件本来就在受控 roots 内。
+- 段落扫描现在遇到紧贴正文的 `MEDIA:` 行会断块；补了真实形态回归测试。图片边缘从 `<img>` 上无效的 inset shadow 改为 `outline + -1px offset`，并解释 `settled` 与 SDK WeakMap 同生命周期。
+- 契约补齐两个读取路由的职责和限制；`verify.mjs` 按 `data-hb="media-more"` 检查延迟图片 disclosure（本轮回复没有超过配额时明确 SKIP）。
+- 验证：`tsc` 通过；`vitest` 741 项全过；class audit 285/285；`install-plugin` 构建并安装成功。仪表盘 rescan 返回 401，未运行真实页面验收。
 
 ---
 

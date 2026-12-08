@@ -308,6 +308,44 @@ describe("markdown: link safety", () => {
   });
 });
 
+describe("markdown: MEDIA lines", () => {
+  it("turns a standalone MEDIA: absolute path into a media block", () => {
+    const blocks = parseMarkdown("MEDIA:C:\\Users\\x\\hermes\\cache\\scratch\\ff2.png");
+    expect(blocks.map((b) => b.type)).toEqual(["media"]);
+    expect(block(blocks, "media").path).toBe("C:\\Users\\x\\hermes\\cache\\scratch\\ff2.png");
+  });
+
+  it("accepts a POSIX absolute path and a space after the colon", () => {
+    const blocks = parseMarkdown("MEDIA: /home/x/hermes/cache/a.jpg");
+    expect(block(blocks, "media").path).toBe("/home/x/hermes/cache/a.jpg");
+  });
+
+  it("is case-insensitive", () => {
+    expect(parseMarkdown("media:C:\\x\\a.webp")[0]!.type).toBe("media");
+  });
+
+  it("leaves a relative or non-image path as prose", () => {
+    expect(parseMarkdown("MEDIA:scratch\\ff2.txt").map((b) => b.type)).toEqual(["paragraph"]);
+    expect(parseMarkdown("MEDIA:ff2.png").map((b) => b.type)).toEqual(["paragraph"]);
+    expect(parseMarkdown("MEDIA:C:\\x\\report.txt").map((b) => b.type)).toEqual(["paragraph"]);
+  });
+
+  it("does not treat an inline mention as media", () => {
+    expect(parseMarkdown("见 MEDIA:C:\\x\\a.png 这个图").map((b) => b.type)).toEqual(["paragraph"]);
+  });
+
+  it("keeps a path with spaces intact", () => {
+    const blocks = parseMarkdown("MEDIA:C:\\Users\\dev\\my files\\a.png");
+    expect(block(blocks, "media").path).toBe("C:\\Users\\dev\\my files\\a.png");
+  });
+
+  it("starts a media block when the tag immediately follows prose", () => {
+    const blocks = parseMarkdown("Screenshot (new page):\nMEDIA:C:\\Users\\dev\\shots\\page.png");
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "media"]);
+    expect(block(blocks, "media").path).toBe("C:\\Users\\dev\\shots\\page.png");
+  });
+});
+
 describe("markdown: real transcript shapes", () => {
   it("parses a mixed reply without losing any content", () => {
     const source = [

@@ -112,6 +112,12 @@ export interface MdTable {
   rows: MdInline[][][];
 }
 
+export interface MdMedia {
+  type: "media";
+  /** Absolute host path to an image, as a `MEDIA:` line names it in a reply. */
+  path: string;
+}
+
 export type MdBlock =
   | MdParagraph
   | MdHeading
@@ -119,7 +125,8 @@ export type MdBlock =
   | MdList
   | MdQuote
   | MdHr
-  | MdTable;
+  | MdTable
+  | MdMedia;
 
 const ESCAPABLE = new Set("\\`*_{}[]()#+-.!>~|".split(""));
 
@@ -138,6 +145,8 @@ const HR_RE = /^ {0,3}(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
 const LIST_RE = /^(\s*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
 const QUOTE_RE = /^ {0,3}>[ \t]?(.*)$/;
 const TABLE_SEP_RE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const MEDIA_LINE_RE = /^MEDIA:[ \t]*(.+)$/i;
+const MEDIA_SUFFIX_RE = /\.(png|jpe?g|gif|webp|bmp|avif|svg)$/i;
 
 function indentOf(line: string): number {
   let n = 0;
@@ -150,6 +159,25 @@ function matchFence(line: string): { char: string; length: number; info: string 
   if (!m) return null;
   const marker = m[1] as string;
   return { char: marker[0] as string, length: marker.length, info: (m[2] ?? "").trim() };
+}
+
+/**
+ * The host image path a standalone `MEDIA:` line names, or null.
+ *
+ * The agent writes `MEDIA:<absolute path>` on its own line when it produced an
+ * image (a generated PNG, a screenshot) and wants it shown inline. Only a line
+ * whose path is absolute AND ends in an image suffix qualifies — a prose line
+ * that happens to mention "media:" stays prose. The authenticated filesystem
+ * reader applies its own sensitive-path policy before returning any bytes.
+ */
+function mediaPathOf(line: string): string | null {
+  const match = MEDIA_LINE_RE.exec(line.trim());
+  if (!match) return null;
+  const path = (match[1] ?? "").trim();
+  if (!path) return null;
+  if (!MEDIA_SUFFIX_RE.test(path)) return null;
+  if (!/^[A-Za-z]:[\\/]/.test(path) && !path.startsWith("/")) return null;
+  return path;
 }
 
 function parseBlocks(lines: string[]): MdBlock[] {
@@ -197,6 +225,13 @@ function parseBlocks(lines: string[]): MdBlock[] {
 
     if (HR_RE.test(line)) {
       blocks.push({ type: "hr" });
+      i += 1;
+      continue;
+    }
+
+    const mediaPath = mediaPathOf(line);
+    if (mediaPath) {
+      blocks.push({ type: "media", path: mediaPath });
       i += 1;
       continue;
     }
@@ -250,6 +285,7 @@ function parseBlocks(lines: string[]): MdBlock[] {
           HR_RE.test(current) ||
           LIST_RE.test(current) ||
           QUOTE_RE.test(current) ||
+          mediaPathOf(current) ||
           isTableStart(lines, i))
       ) {
         break;

@@ -1124,6 +1124,23 @@ async function main() {
       console.log("SKIP  code-block copy button — no code block in this run's replies");
     }
 
+    // A long media reply is model-dependent, but when one occurs the quota tail
+    // must expose the stable hook and a working disclosure control.
+    const mediaMore = await session.evaluate(`(() => {
+      const buttons = [...document.querySelectorAll('[data-hb="media-more"]')];
+      return {
+        count: buttons.length,
+        valid: buttons.every((b) => b.tagName === 'BUTTON'
+          && b.getAttribute('aria-expanded') !== null
+          && b.getAttribute('data-open') !== null),
+      };
+    })()`);
+    if (mediaMore.count > 0) {
+      check("deferred media exposes a disclosure control", mediaMore.valid === true, JSON.stringify(mediaMore));
+    } else {
+      console.log("SKIP  deferred-media disclosure — no reply exceeded the image quota");
+    }
+
     // ── item 4: inline code contrast ───────────────────────────────────────
     // The chip painted (a background was set) while the TEXT stayed at the host's
     // near-background colour, so it was unreadable. Assert a real contrast ratio

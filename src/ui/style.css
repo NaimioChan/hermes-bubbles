@@ -516,11 +516,61 @@
   overflow-wrap: anywhere;
 }
 
+/*
+ * An image inside a reply (a `MEDIA:` line, or `![](url)` markdown).
+ *
+ * Height is capped, not just width: a phone screenshot is ~1440x3168, and at
+ * bubble width (~600px) it would render ~1300px tall and swallow the whole
+ * transcript. Capping the height lets the aspect ratio set the width instead,
+ * so a tall capture reads as a thumbnail rather than a wall. `display: block`
+ * drops the inline baseline gap; the inward outline keeps a white screenshot
+ * from dissolving into the bubble background. Inset shadows do not paint over
+ * replaced elements such as img.
+ */
 .hb-md-image {
+  display: block;
   max-width: 100%;
+  max-height: min(60vh, 28rem);
+  width: auto;
   height: auto;
-  margin: 0.4em 0;
+  margin: 0.5em 0;
   border-radius: calc(var(--radius) * 0.6);
+  outline: 1px solid var(--color-border);
+  outline-offset: -1px;
+}
+
+/* The block the image (or its path fallback) sits in. A `MEDIA:` line that is
+ * still loading, refused, or over the per-reply quota renders as text, and it
+ * must keep the same rhythm as a paragraph instead of sitting flush against its
+ * neighbours. */
+.hb-md-media {
+  margin: 0.5em 0;
+}
+
+/* The wrapper owns the spacing. Without this the image's own margin collapses
+ * through it and defeats `.hb-md > :first-child { margin-top: 0 }`, so a reply
+ * that opens with an image would start with a stray gap. */
+.hb-md-media > .hb-md-image {
+  margin: 0;
+}
+
+/* "Show the rest" under a reply that hit the per-message image quota. A text
+ * button, not a glyph: the label is localized, and the icon set has no expand
+ * affordance that reads the same in both languages. */
+.hb-md-media-more {
+  appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--color-primary);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.hb-md-media-more:hover {
+  opacity: 0.8;
 }
 
 .hb-muted {

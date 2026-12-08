@@ -17,6 +17,7 @@
 import { messagesFor, type Locale } from "../core/i18n";
 import type { MdBlock, MdInline } from "../core/markdown";
 import { parseMarkdown } from "../core/markdown";
+import { createMediaBudget, createMediaStore, fileNameOf, type MediaBudget, type MediaStore } from "../core/media";
 import type * as ReactNS from "react";
 import { Icon } from "./icons";
 import type { HermesPluginSdk } from "./sdk";
@@ -39,12 +40,38 @@ interface Ctx {
   React: HermesPluginSdk["React"];
   /** Hooks come from the SDK — the bundle ships without React (AGENTS.md 铁律 3). */
   hooks: HermesPluginSdk["hooks"];
+  /** Per-reply image quota; shared by nested blocks so a list cannot exceed it. */
+  mediaBudget: MediaBudget;
+  /** Paths past the quota, collected during the same render pass. */
+  deferred: string[];
+  moreImagesLabel: (n: number) => string;
+  hideImagesLabel: string;
   /** Links open in a new tab; the dashboard is a local app and links leave it. */
   onOpenLink: (href: string) => void;
   /** Clipboard fallback for a frame that denies `navigator.clipboard`. */
   fallbackCopy: (text: string) => boolean;
   copyCodeLabel: string;
   copiedLabel: string;
+}
+
+/**
+ * One store per SDK instance, shared by every bubble in the session.
+ *
+ * Module-level so the cache survives a page unmount (switching dashboard tabs and
+ * coming back must not re-download every image), and keyed by SDK so a reload
+ * that swaps the SDK object starts clean.
+ */
+const mediaStores = new WeakMap<HermesPluginSdk, MediaStore>();
+
+function mediaStoreFor(sdk: HermesPluginSdk): MediaStore {
+  let store = mediaStores.get(sdk);
+  if (!store) {
+    store = createMediaStore((path, signal) =>
+      sdk.fetchJSON<{ dataUrl?: string }>(`/api/fs/read-data-url?path=${encodeURIComponent(path)}`, { signal }),
+    );
+    mediaStores.set(sdk, store);
+  }
+  return store;
 }
 
 function renderInline(ctx: Ctx, nodes: MdInline[], keyPrefix: string): ReactNS.ReactNode[] {
@@ -220,6 +247,119 @@ function CodeBlock({
   );
 }
 
+/**
+ * A `MEDIA:` line turned into an image.
+ *
+ * The path is a host filesystem location, not a URL the browser can load, and
+ * `/api/fs/read-data-url` sits behind the session-token gate — a bare `<img src>`
+ * gets a 401. The data URL is therefore fetched through `SDK.fetchJSON` (which
+ * carries the credential). Unlike `/api/media`, this route can read images the
+ * agent produced in a workspace or on the desktop; its sensitive-path policy
+ * still rejects protected local files. The muted path stays as the fallback
+ * while the bytes are in flight and when the route refuses, so a failed fetch
+ * never leaves a broken-image box.
+ *
+ * Nothing is requested until the bubble is near the viewport: a reopened
+ * transcript can hold dozens of these, and mounting them all would fire every
+ * request at once. The ticket is released on unmount, which aborts the transfer
+ * when no other bubble shares it (core/media.ts).
+ */
+function MediaImage({ ctx, path }: { ctx: Ctx; path: string }) {
+  const { React } = ctx;
+  const { useEffect, useRef, useState } = ctx.hooks;
+  const [src, setSrc] = useState<string | null>(null);
+  // No IntersectionObserver (a frame that removed it) means "load eagerly",
+  // which is the pre-lazy behaviour and still correct, only less frugal.
+  const [near, setNear] = useState(() => typeof IntersectionObserver === "undefined");
+  const hostRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (near) return;
+    const node = hostRef.current;
+    if (!node) {
+      // A ref that never attached cannot be observed; load rather than stall.
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNear(true);
+          observer.disconnect();
+        }
+      },
+      // Start a little early so the image is decoded before it is scrolled to.
+      { rootMargin: "200px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [near]);
+
+  useEffect(() => {
+    if (!near) return;
+    let live = true;
+    const ticket = mediaStoreFor(ctx.sdk).load(path);
+    void ticket.promise.then((dataUrl) => {
+      if (live && dataUrl) setSrc(dataUrl);
+    });
+    return () => {
+      live = false;
+      ticket.release();
+    };
+  }, [ctx.sdk, path, near]);
+
+  return React.createElement(
+    "div",
+    { ref: hostRef, className: "hb-md-media", "data-hb": "media-image" },
+    src
+      ? React.createElement("img", {
+          className: "hb-md-image",
+          src,
+          // The filename, not the full absolute path: `alt` is read aloud.
+          alt: fileNameOf(path),
+          title: path,
+          loading: "lazy",
+          decoding: "async",
+        })
+      : React.createElement("span", { className: "hb-muted" }, path),
+  );
+}
+
+/**
+ * The tail of a reply past `MEDIA_AUTO_LIMIT`.
+ *
+ * Collapsed rather than dropped: five screenshots are the common case, but a
+ * sixth is sometimes the one that matters. Nothing is requested until this is
+ * opened, and the images then go through the same store, so the quota stays a
+ * rendering decision rather than a second transport.
+ */
+function DeferredMedia({ ctx, paths }: { ctx: Ctx; paths: string[] }) {
+  const { React } = ctx;
+  const { useState } = ctx.hooks;
+  const [open, setOpen] = useState(false);
+  const label = open ? ctx.hideImagesLabel : ctx.moreImagesLabel(paths.length);
+
+  return React.createElement(
+    "div",
+    { className: "hb-md-media" },
+    React.createElement(
+      "button",
+      {
+        type: "button",
+        className: "hb-md-media-more",
+        "data-hb": "media-more",
+        "data-open": open ? "true" : "false",
+        "aria-expanded": open ? "true" : "false",
+        onClick: () => setOpen(!open),
+      },
+      label,
+    ),
+    open
+      ? paths.map((path, index) => React.createElement(MediaImage, { key: `deferred-${index}`, ctx, path }))
+      : null,
+  );
+}
+
 function renderBlocks(ctx: Ctx, blocks: MdBlock[], keyPrefix = "b", caret = false): ReactNS.ReactNode[] {
   const { React } = ctx;
 
@@ -358,21 +498,20 @@ function renderBlocks(ctx: Ctx, blocks: MdBlock[], keyPrefix = "b", caret = fals
             ),
           ),
         );
+
+      case "media":
+        // Past the quota the image is collapsed, not dropped: the control under
+        // the reply still lists it for anyone who wants to open it.
+        if (!ctx.mediaBudget.take(block.path)) {
+          ctx.deferred.push(block.path);
+          return null;
+        }
+        return React.createElement(MediaImage, { key, ctx, path: block.path });
     }
   });
 
-  // A caret on a trailing block that cannot hold inline content (code, table,
-  // list, hr) goes underneath, which is the honest place for it.
-  if (caret) {
-    const last = blocks[blocks.length - 1];
-    const inlineCapable = last && (last.type === "paragraph" || last.type === "heading");
-    if (!inlineCapable) {
-      nodes.push(
-        React.createElement("div", { key: `${keyPrefix}-tail-caret` }, caretNode(ctx, `${keyPrefix}-tail-caret-s`)),
-      );
-    }
-  }
-
+  // The trailing caret is appended by `Markdown`, not here: it must come after
+  // the collapsed image tail, and only the top-level call ever carries a caret.
   return nodes;
 }
 
@@ -405,6 +544,10 @@ export function Markdown({
     sdk,
     React,
     hooks: sdk.hooks,
+    mediaBudget: createMediaBudget(),
+    deferred: [],
+    moreImagesLabel: t.moreImages,
+    hideImagesLabel: t.hideImages,
     fallbackCopy,
     copyCodeLabel: t.copyCode,
     copiedLabel: t.copied,
@@ -418,5 +561,24 @@ export function Markdown({
     },
   };
 
-  return React.createElement("div", { className: "hb-md" }, renderBlocks(ctx, blocks, "b", caret));
+  const children = renderBlocks(ctx, blocks, "b", caret);
+  if (ctx.deferred.length) {
+    children.push(
+      React.createElement(DeferredMedia, { key: "b-deferred", ctx, paths: ctx.deferred }),
+    );
+  }
+  // A caret on a trailing block that cannot hold inline content (code, table,
+  // list, hr, media) goes underneath — after the collapsed image tail, so the
+  // streaming indicator stays at the very end of the reply.
+  if (caret) {
+    const last = blocks[blocks.length - 1];
+    const inlineCapable = last && (last.type === "paragraph" || last.type === "heading");
+    if (!inlineCapable) {
+      children.push(
+        React.createElement("div", { key: "b-tail-caret" }, caretNode(ctx, "b-tail-caret-s")),
+      );
+    }
+  }
+
+  return React.createElement("div", { className: "hb-md" }, children);
 }
